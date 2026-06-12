@@ -1,0 +1,523 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, maximum-scale=1.0">
+    <title>힐링 게임</title>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: #000;
+            font-family: 'Inter', sans-serif;
+            touch-action: none; /* 모바일 스와이프 방지 */
+        }
+        #canvas-container {
+            width: 100vw;
+            height: 100vh;
+            display: block;
+        }
+        #ui-layer {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: rgba(10, 10, 20, 0.85);
+            backdrop-filter: blur(5px);
+            z-index: 20;
+            color: white;
+            flex-direction: column;
+            text-align: center;
+            transition: opacity 0.5s ease;
+        }
+        #ui-layer h1 {
+            font-size: 3rem;
+            margin-bottom: 10px;
+            text-shadow: 0 0 10px rgba(255,255,255,0.5);
+        }
+        #ui-layer p {
+            font-size: 1.2rem;
+            color: #ddd;
+            margin-bottom: 30px;
+        }
+        button {
+            padding: 15px 40px;
+            font-size: 1.5rem;
+            cursor: pointer;
+            background: linear-gradient(135deg, #6e8efb, #a777e3);
+            color: #fff;
+            border: none;
+            border-radius: 30px;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.2);
+            transition: transform 0.2s, box-shadow 0.2s;
+        }
+        button:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 6px 20px rgba(0,0,0,0.3);
+        }
+        #joystick-zone {
+            position: absolute;
+            left: 5%;
+            bottom: 5%;
+            width: 150px;
+            height: 150px;
+            z-index: 10;
+            display: none;
+        }
+        #touch-zone {
+            position: absolute;
+            right: 0;
+            top: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 5;
+            display: none;
+        }
+        #loading {
+            position: absolute;
+            top: 20px; left: 20px;
+            color: white;
+            z-index: 30;
+            font-size: 1.2rem;
+            display: none;
+            text-shadow: 1px 1px 2px black;
+        }
+        .crosshair {
+            position: absolute;
+            top: 50%; left: 50%;
+            width: 10px; height: 10px;
+            background: white;
+            border-radius: 50%;
+            transform: translate(-50%, -50%);
+            z-index: 15;
+            pointer-events: none;
+            mix-blend-mode: difference;
+        }
+        #creator-info {
+            position: absolute;
+            top: 20px;
+            left: 0;
+            width: 100%;
+            text-align: center;
+            color: white;
+            font-size: 1.5rem;
+            font-weight: bold;
+            z-index: 100;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.8);
+            pointer-events: none;
+        }
+    </style>
+</head>
+<body>
+    <div id="creator-info">제작자:김태인</div>
+    <div id="loading">로딩 중... (0%)</div>
+    
+    <div id="ui-layer">
+        <h1>힐링 게임</h1>
+        <p id="instruction-text">
+            PC: WASD(이동) / 마우스(화면 회전)<br>
+            Mobile: 왼쪽 조이스틱(이동) / 오른쪽 스와이프(화면 회전)
+        </p>
+        <button id="start-btn">시작하기</button>
+    </div>
+
+    <!-- 터치 및 조이스틱 영역 -->
+    <div id="touch-zone"></div>
+    <div id="joystick-zone"></div>
+    <div class="crosshair"></div>
+    
+    <!-- 오디오 -->
+    <audio id="bgm" src="./bgm.mp3" loop preload="auto"></audio>
+
+    <div id="canvas-container"></div>
+
+    <!-- Three.js 및 관련 라이브러리 -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/MTLLoader.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/OBJLoader.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/PointerLockControls.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/nipplejs/0.10.1/nipplejs.min.js"></script>
+
+    <script>
+        const isMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
+        
+        // Scene, Camera, Renderer 설정
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x020205); // 아주 어두운 우주 배경
+        scene.fog = new THREE.FogExp2(0x0a0a1a, 0.015); // 안개를 살짝 푸르스름하게 보정
+
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 2000); // 하늘을 보기 위해 far 증가
+        camera.position.set(0, 1.6, 0); // 1인칭 시점 눈높이
+
+        const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(window.devicePixelRatio);
+        renderer.shadowMap.enabled = true;
+        // 사실성을 높이기 위한 톤 매핑
+        renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        renderer.toneMappingExposure = 1.0;
+        document.getElementById('canvas-container').appendChild(renderer.domElement);
+
+        // --- 고퀄리티 하늘(스카이돔) 생성 ---
+        const vertexShader = `
+            varying vec3 vWorldPosition;
+            void main() {
+                vec4 worldPosition = modelMatrix * vec4(position, 1.0);
+                vWorldPosition = worldPosition.xyz;
+                gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+            }
+        `;
+        const fragmentShader = `
+            uniform vec3 topColor;
+            uniform vec3 bottomColor;
+            uniform float offset;
+            uniform float exponent;
+            varying vec3 vWorldPosition;
+            void main() {
+                float h = normalize(vWorldPosition + offset).y;
+                gl_FragColor = vec4(mix(bottomColor, topColor, max(pow(max(h, 0.0), exponent), 0.0)), 1.0);
+            }
+        `;
+        const uniforms = {
+            topColor: { value: new THREE.Color(0x000000) },
+            bottomColor: { value: new THREE.Color(0x1a1a3a) },
+            offset: { value: 33 },
+            exponent: { value: 0.6 }
+        };
+        scene.fog.color.copy(uniforms.bottomColor.value);
+
+        const skyGeo = new THREE.SphereGeometry(1000, 32, 15);
+        const skyMat = new THREE.ShaderMaterial({
+            uniforms: uniforms,
+            vertexShader: vertexShader,
+            fragmentShader: fragmentShader,
+            side: THREE.BackSide,
+            fog: false
+        });
+        const sky = new THREE.Mesh(skyGeo, skyMat);
+        scene.add(sky);
+
+        // 조명 추가 (더 어둡고 현실적이게)
+        const ambientLight = new THREE.AmbientLight(0xffffff, 0.05); // 아주 은은한 달빛 정도
+        scene.add(ambientLight);
+
+        const dirLight = new THREE.DirectionalLight(0xaabbff, 0.15); // 창백한 푸른빛의 달빛
+        dirLight.position.set(20, 40, 20);
+        dirLight.castShadow = true;
+        scene.add(dirLight);
+
+        // 캠프파이어 주변을 비추는 따뜻한 불빛 (PointLight)
+        const fireLight = new THREE.PointLight(0xff8800, 0.8, 15); // 빛의 세기를 2에서 0.8로, 거리를 20에서 15로 줄여서 너무 밝지 않게 조절
+        fireLight.position.set(0, 1.5, -5); // 캠프파이어 위치 근처
+        fireLight.castShadow = true;
+        scene.add(fireLight);
+
+        // --- 고퀄리티 별 생성 ---
+        const starGroup = new THREE.Group();
+        scene.add(starGroup);
+
+        function createStars(count, size, color, opacity) {
+            const geo = new THREE.BufferGeometry();
+            const pos = new Float32Array(count * 3);
+            for(let i=0; i<count*3; i+=3) {
+                const r = 400 + Math.random() * 400;
+                const theta = 2 * Math.PI * Math.random();
+                const phi = Math.acos(2 * Math.random() - 1);
+                pos[i] = r * Math.sin(phi) * Math.cos(theta);
+                pos[i+1] = r * Math.cos(phi);
+                if (pos[i+1] < -50) pos[i+1] = Math.abs(pos[i+1]); // 지평선 아래 별을 하늘 위로
+                pos[i+2] = r * Math.sin(phi) * Math.sin(theta);
+            }
+            geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+            const mat = new THREE.PointsMaterial({color: color, size: size, transparent: true, opacity: opacity, sizeAttenuation: true});
+            return new THREE.Points(geo, mat);
+        }
+
+        starGroup.add(createStars(2000, 0.5, 0xffffff, 0.8)); // 작고 많은 별
+        starGroup.add(createStars(500, 1.2, 0xaabbff, 0.9)); // 조금 더 크고 푸른 별
+        starGroup.add(createStars(100, 2.0, 0xffddaa, 1.0)); // 크고 밝은 황색 별
+
+        // 바닥 추가 (검은색에 가까운 어두운 땅)
+        const floorGeo = new THREE.PlaneGeometry(200, 200);
+        const floorMat = new THREE.MeshStandardMaterial({ color: 0x050505, roughness: 1.0 });
+        const floor = new THREE.Mesh(floorGeo, floorMat);
+        floor.rotation.x = -Math.PI / 2;
+        floor.receiveShadow = true;
+        scene.add(floor);
+
+        // 모델 로딩 매니저
+        const loadingManager = new THREE.LoadingManager();
+        const loadingText = document.getElementById('loading');
+        
+        loadingManager.onStart = () => { loadingText.style.display = 'block'; };
+        loadingManager.onProgress = (url, itemsLoaded, itemsTotal) => {
+            loadingText.innerText = `로딩 중... (${Math.round((itemsLoaded/itemsTotal)*100)}%)`;
+        };
+        loadingManager.onLoad = () => { loadingText.style.display = 'none'; };
+
+        // MTL 및 OBJ 로딩
+        const mtlLoader = new THREE.MTLLoader(loadingManager);
+        mtlLoader.load('Campfire%20OBJ.mtl', (materials) => {
+            materials.preload();
+            const objLoader = new THREE.OBJLoader(loadingManager);
+            objLoader.setMaterials(materials);
+            objLoader.load('Campfire%20OBJ.obj', (object) => {
+                
+                // 모델 스케일 한 번 더 크게 조정 (크기를 대략 40으로 맞춤)
+                const box = new THREE.Box3().setFromObject(object);
+                const size = box.getSize(new THREE.Vector3());
+                const maxDim = Math.max(size.x, size.y, size.z);
+                
+                if (maxDim > 0) {
+                    const scale = 40 / maxDim;
+                    object.scale.set(scale, scale, scale);
+                }
+
+                // 위치 초기화 후 다시 바운딩 박스 계산
+                object.position.set(0, 0, 0);
+                box.setFromObject(object);
+                const center = box.getCenter(new THREE.Vector3());
+                
+                // 모델의 중심을 (0, 0, 0)으로 맞추고 바닥(y=0)에 닿게 조정
+                object.position.x -= center.x;
+                object.position.y -= box.min.y;
+                object.position.z -= center.z;
+
+                // 카메라 앞 5m 위치로 이동
+                object.position.z -= 5;
+                
+                object.traverse((child) => {
+                    if(child.isMesh) {
+                        child.castShadow = true;
+                        child.receiveShadow = true;
+                        
+                        // Maya 등에서 넘어온 mtl의 Kd가 0일 경우 텍스처가 까맣게 나오는 것을 방지
+                        if (child.material) {
+                            child.material.color.setHex(0xffffff);
+                            // 캠프파이어 자체가 너무 눈부시지 않도록 발광 강도 대폭 감소
+                            child.material.emissive = new THREE.Color(0xff6600);
+                            child.material.emissiveIntensity = 0.05;
+                        }
+                    }
+                });
+
+                scene.add(object);
+                console.log("Model loaded successfully!");
+            }, 
+            undefined, // onProgress
+            (error) => {
+                console.error("Error loading OBJ:", error);
+                alert("obj 모델 파일을 불러오는 중 오류가 발생했습니다. 브라우저 콘솔을 확인해주세요.");
+            });
+        }, 
+        undefined, // onProgress
+        (error) => {
+            console.error("Error loading MTL:", error);
+            alert("mtl 재질 파일을 불러오는 중 오류가 발생했습니다. 브라우저 콘솔을 확인해주세요.");
+        });
+
+        // --- 컨트롤 변수 ---
+        let controls;
+        const velocity = new THREE.Vector3();
+        const direction = new THREE.Vector3();
+        const moveSpeed = 40.0; // 속도 한 번 더 느리게 조정
+        
+        // PC 키보드 상태
+        const moveState = { forward: false, backward: false, left: false, right: false };
+        // 모바일 조이스틱 상태
+        let joystickMove = { x: 0, y: 0 }; 
+
+        // 모바일 화면 스와이프 카메라 회전용 변수
+        let pitch = 0;
+        let yaw = 0;
+        const touchSensitivity = 0.003;
+        const euler = new THREE.Euler(0, 0, 0, 'YXZ');
+
+        if (!isMobile) {
+            // PC: PointerLockControls 사용
+            controls = new THREE.PointerLockControls(camera, renderer.domElement);
+            
+            document.addEventListener('keydown', (e) => {
+                switch(e.code) {
+                    case 'KeyW': moveState.forward = true; break;
+                    case 'KeyA': moveState.left = true; break;
+                    case 'KeyS': moveState.backward = true; break;
+                    case 'KeyD': moveState.right = true; break;
+                }
+            });
+
+            document.addEventListener('keyup', (e) => {
+                switch(e.code) {
+                    case 'KeyW': moveState.forward = false; break;
+                    case 'KeyA': moveState.left = false; break;
+                    case 'KeyS': moveState.backward = false; break;
+                    case 'KeyD': moveState.right = false; break;
+                }
+            });
+        } else {
+            // Mobile: 커스텀 터치 스와이프 회전 처리
+            const touchZone = document.getElementById('touch-zone');
+            let ongoingTouches = {};
+
+            touchZone.addEventListener('touchstart', (e) => {
+                for (let i = 0; i < e.changedTouches.length; i++) {
+                    const touch = e.changedTouches[i];
+                    ongoingTouches[touch.identifier] = { x: touch.pageX, y: touch.pageY };
+                }
+            });
+
+            touchZone.addEventListener('touchmove', (e) => {
+                for (let i = 0; i < e.changedTouches.length; i++) {
+                    const touch = e.changedTouches[i];
+                    if (ongoingTouches[touch.identifier]) {
+                        // 스와이프 거리에 따른 회전량 계산
+                        const deltaX = touch.pageX - ongoingTouches[touch.identifier].x;
+                        const deltaY = touch.pageY - ongoingTouches[touch.identifier].y;
+
+                        yaw -= deltaX * touchSensitivity;
+                        pitch -= deltaY * touchSensitivity;
+                        
+                        // 상하 회전각 제한 (위아래로 한바퀴 도는 것 방지)
+                        pitch = Math.max(-Math.PI/2 + 0.1, Math.min(Math.PI/2 - 0.1, pitch));
+
+                        euler.set(pitch, yaw, 0, 'YXZ');
+                        camera.quaternion.setFromEuler(euler);
+
+                        ongoingTouches[touch.identifier] = { x: touch.pageX, y: touch.pageY };
+                    }
+                }
+            });
+
+            touchZone.addEventListener('touchend', (e) => {
+                for (let i = 0; i < e.changedTouches.length; i++) {
+                    delete ongoingTouches[e.changedTouches[i].identifier];
+                }
+            });
+        }
+
+        // --- 시작 로직 ---
+        const startBtn = document.getElementById('start-btn');
+        const uiLayer = document.getElementById('ui-layer');
+        const bgm = document.getElementById('bgm');
+
+        startBtn.addEventListener('click', () => {
+            uiLayer.style.opacity = '0';
+            setTimeout(() => uiLayer.style.display = 'none', 500);
+            
+            // Github Pages 및 브라우저 정책상 오디오 재생 강제 실행
+            try {
+                bgm.play().then(() => {
+                    console.log("Audio playing");
+                }).catch(e => {
+                    console.log('오디오 재생 실패 (브라우저 정책):', e);
+                    // 일부 브라우저나 모바일에서는 사용자 제스처 후 재생되도록 예외 처리
+                });
+            } catch(e) {
+                console.log(e);
+            }
+
+            if (!isMobile) {
+                // PC는 포인터 락 활성화
+                controls.lock();
+            } else {
+                // 모바일은 조이스틱 및 터치존 활성화
+                document.getElementById('joystick-zone').style.display = 'block';
+                document.getElementById('touch-zone').style.display = 'block';
+                
+                // Nipple.js 조이스틱 생성
+                const joystick = nipplejs.create({
+                    zone: document.getElementById('joystick-zone'),
+                    mode: 'static',
+                    position: { left: '80px', bottom: '80px' },
+                    color: '#ffffff',
+                    size: 120
+                });
+
+                joystick.on('move', (evt, data) => {
+                    // 앞으로 밀면 degree가 90 (위쪽)
+                    // data.vector.y 가 양수면 위쪽, 음수면 아래쪽
+                    joystickMove.x = data.vector.x; 
+                    joystickMove.y = data.vector.y;
+                });
+
+                joystick.on('end', () => {
+                    joystickMove.x = 0;
+                    joystickMove.y = 0;
+                });
+            }
+        });
+
+        // 포인터 락 풀릴 시 UI 다시 표시 (PC 전용)
+        if (!isMobile) {
+            controls.addEventListener('unlock', () => {
+                uiLayer.style.display = 'flex';
+                setTimeout(() => uiLayer.style.opacity = '1', 10);
+                bgm.pause();
+            });
+            controls.addEventListener('lock', () => {
+                bgm.play();
+            });
+        }
+
+        // --- 애니메이션 루프 ---
+        let prevTime = performance.now();
+
+        function animate() {
+            requestAnimationFrame(animate);
+
+            const time = performance.now();
+            const delta = (time - prevTime) / 1000;
+
+            // 이동 처리 로직
+            velocity.x -= velocity.x * 10.0 * delta;
+            velocity.z -= velocity.z * 10.0 * delta;
+
+            direction.z = Number(moveState.forward) - Number(moveState.backward);
+            direction.x = Number(moveState.right) - Number(moveState.left);
+            direction.normalize(); // 대각선 이동 속도 보정
+
+            if (moveState.forward || moveState.backward) velocity.z -= direction.z * moveSpeed * delta;
+            if (moveState.left || moveState.right) velocity.x -= direction.x * moveSpeed * delta;
+
+            // 모바일 조이스틱 이동 반영 (PC의 방향과 매핑)
+            // joystickMove.y 가 양수(위로)면 앞으로 이동 -> z 감소
+            // joystickMove.x 가 양수(우로)면 우측으로 이동 -> x 증가
+            if (joystickMove.x !== 0 || joystickMove.y !== 0) {
+                velocity.z -= joystickMove.y * moveSpeed * delta;
+                velocity.x += joystickMove.x * moveSpeed * delta;
+            }
+
+            if (!isMobile) {
+                // PC는 PointerLockControls 내장 메소드 이용
+                controls.moveRight(-velocity.x * delta);
+                controls.moveForward(-velocity.z * delta);
+            } else {
+                // 모바일은 카메라가 바라보는 방향 기준으로 로컬 이동
+                camera.translateX(-velocity.x * delta);
+                camera.translateZ(-velocity.z * delta);
+            }
+
+            // Y축(높이) 강제 고정 (바닥 뚫거나 하늘로 날지 않게)
+            camera.position.y = 1.6;
+
+            // 별 하늘 천천히 회전 (우주가 움직이는 듯한 힐링 효과)
+            if (starGroup) {
+                starGroup.rotation.y += 0.005 * delta;
+            }
+
+            renderer.render(scene, camera);
+            prevTime = time;
+        }
+
+        animate();
+
+        // 창 크기 변경 대응
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+    </script>
+</body>
+</html>
